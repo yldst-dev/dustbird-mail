@@ -40,6 +40,7 @@ import app.dustbird.mail.core.agent.AgentBackend
 import app.dustbird.mail.agent.MailToolbox
 import app.dustbird.mail.agent.AgentService
 import app.dustbird.mail.agent.InboxDigests
+import app.dustbird.mail.update.AppUpdater
 
 class AppContainer(
     private val context: Context,
@@ -69,6 +70,7 @@ class AppContainer(
     val maintenance: MaintenanceRepository by lazy { MaintenanceRepository(db, credentials, settings, notifier, files) }
     val scheduler = WorkScheduler(context)
     val idle = IdleController(context)
+    val updater: AppUpdater by lazy { AppUpdater(context, settings, notifier) }
     val send: SendService by lazy { SendService(
             db, accounts, drafts, credentials, smtpSender, connector,
             outboxDir = files.outbox,
@@ -112,6 +114,8 @@ class AppContainer(
     private fun wantsIdle(account: app.dustbird.mail.core.model.MailAccount) = account.syncMode == SyncMode.IDLE && !account.needsReauth
 
     fun start() {
+        updater.cleanupCachedApks()
+        scheduler.applyUpdateCheck()
         scope.launch {
             send.recoverAfterCrash()
             send.tidy()

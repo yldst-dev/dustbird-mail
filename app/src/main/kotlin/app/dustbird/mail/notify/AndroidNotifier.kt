@@ -181,6 +181,29 @@ class AndroidNotifier(
 
     override fun clearIdleRestartNeeded() = system.cancel(RESTART_TAG, RESTART_ID)
 
+    override fun updateAvailable(version: String) {
+        if (!compat.areNotificationsEnabled()) return
+        system.createNotificationChannel(NotificationChannel(UPDATE_CHANNEL, context.getString(R.string.notify_channel_update), NotificationManager.IMPORTANCE_DEFAULT))
+        val intent = Intent(context, MainActivity::class.java)
+            .putExtra(MainActivity.EXTRA_OPEN_SETTINGS, true)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val pending = PendingIntent.getActivity(context, UPDATE_ID, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val text = context.getString(R.string.notify_update_text)
+        val notification = NotificationCompat.Builder(context, UPDATE_CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(context.getString(R.string.notify_update_title, version))
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(pending)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .build()
+        post(UPDATE_TAG, UPDATE_ID, notification)
+    }
+
+    override fun clearUpdateAvailable() = system.cancel(UPDATE_TAG, UPDATE_ID)
+
     override fun cancel(accountId: Long) {
         system.activeNotifications.filter { it.tag == tag(accountId) }.forEach { system.cancel(it.tag, it.id) }
     }
@@ -274,6 +297,9 @@ class AndroidNotifier(
         const val RESTART_CHANNEL = "idle_restart"
         const val RESTART_TAG = "idle_restart"
         const val RESTART_ID = 7002
+        const val UPDATE_CHANNEL = "app_update"
+        const val UPDATE_TAG = "app_update"
+        const val UPDATE_ID = 7003
         const val ACCOUNT_GROUP = "accounts"
         const val AGENT_CHANNEL = "agent"
         const val AGENT_TAG = "agent"

@@ -18,6 +18,7 @@ class BootReceiver : BroadcastReceiver() {
                 val accounts = container.db.accounts().getAll()
                 val periodic = accounts.any { it.syncMode != SyncMode.MANUAL }
                 container.scheduler.applyPeriodic(periodic)
+                container.scheduler.applyUpdateCheck()
                 container.send.nextDue()?.let { container.scheduler.enqueueQueueAt(it) }
                 val wantsIdle = accounts.any { it.syncMode == SyncMode.IDLE && !it.needsReauth }
                 if (wantsIdle) {

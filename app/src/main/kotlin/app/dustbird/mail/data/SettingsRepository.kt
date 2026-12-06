@@ -47,6 +47,7 @@ class SettingsRepository(private val context: Context) {
     private val drawerCollapsed = stringSetPreferencesKey("drawer_collapsed_accounts")
     private val sendDelay = intPreferencesKey("send_delay_seconds")
     private val microsoftClient = stringPreferencesKey("microsoft_client_id")
+    private val notifiedUpdateVersion = stringPreferencesKey("notified_update_version")
 
     val appDefaultIdentityId: Flow<Long?> = context.settingsStore.data.map { it[defaultIdentity] }
     val hideLockScreenContent: Flow<Boolean> = context.settingsStore.data.map { it[hideLockScreen] ?: true }
@@ -65,6 +66,10 @@ class SettingsRepository(private val context: Context) {
     val microsoftClientId: Flow<String> = context.settingsStore.data.map { it[microsoftClient].orEmpty() }
 
     suspend fun setMicrosoftClientId(value: String) = edit { it[microsoftClient] = value.trim() }
+
+    val lastNotifiedUpdateVersion: Flow<String> = context.settingsStore.data.map { it[notifiedUpdateVersion].orEmpty() }
+
+    suspend fun setLastNotifiedUpdateVersion(value: String) = edit { it[notifiedUpdateVersion] = value.trim() }
 
     val sendDelaySeconds: Flow<Int> = context.settingsStore.data.map { (it[sendDelay] ?: DEFAULT_SEND_DELAY).coerceIn(0, MAX_SEND_DELAY) }
 

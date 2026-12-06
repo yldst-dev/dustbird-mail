@@ -51,6 +51,13 @@ class AgentWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
     }
 }
 
+class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        (applicationContext as MailApplication).container.updater.check(notifyIfNew = true)
+        return Result.success()
+    }
+}
+
 class MailActionWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val actions = (applicationContext as MailApplication).container.actions
@@ -96,6 +103,11 @@ class WorkScheduler(context: Context) {
         work.enqueueUniquePeriodicWork(AGENT, ExistingPeriodicWorkPolicy.KEEP, request)
     }
 
+    fun applyUpdateCheck() {
+        val request = PeriodicWorkRequestBuilder<UpdateWorker>(24, TimeUnit.HOURS).setConstraints(connected).build()
+        work.enqueueUniquePeriodicWork(UPDATE_CHECK, ExistingPeriodicWorkPolicy.KEEP, request)
+    }
+
     fun enqueueQueue() {
         val request = OneTimeWorkRequestBuilder<QueueWorker>()
             .setConstraints(connected)
@@ -128,6 +140,7 @@ class WorkScheduler(context: Context) {
         private const val IMMEDIATE_SYNC = "immediate-sync"
         private const val QUEUE = "send-queue"
         private const val AGENT = "agent-daily"
+        private const val UPDATE_CHECK = "app-update-check"
 
         fun dueName(time: Long) = "send-due-$time"
     }

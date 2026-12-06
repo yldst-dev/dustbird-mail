@@ -146,4 +146,16 @@ class NotifierTest {
         await { manager.activeNotifications.none { it.tag == AndroidNotifier.RESTART_TAG } }
         assertTrue(manager.activeNotifications.none { it.tag == AndroidNotifier.RESTART_TAG })
     }
+
+    @Test
+    fun updateAvailableNotificationCanBePostedAndCleared() {
+        notifier.updateAvailable("0.4.0")
+        await { manager.activeNotifications.any { it.tag == AndroidNotifier.UPDATE_TAG } }
+        val active = manager.activeNotifications.first { it.tag == AndroidNotifier.UPDATE_TAG }
+        assertEquals(AndroidNotifier.UPDATE_ID, active.id)
+        assertTrue(active.notification.extras.getCharSequence("android.title").toString().contains("0.4.0"))
+        notifier.clearUpdateAvailable()
+        await { manager.activeNotifications.none { it.tag == AndroidNotifier.UPDATE_TAG } }
+        assertTrue(manager.activeNotifications.none { it.tag == AndroidNotifier.UPDATE_TAG })
+    }
 }

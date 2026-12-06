@@ -61,6 +61,7 @@ fun MailApp(
     openAgentSession: Long? = null,
     targetRequest: Int = 0,
     outboxRequest: Int = 0,
+    settingsRequest: Int = 0,
 ) {
     val container = LocalAppContainer.current
     val start by produceState<String?>(initialValue = null) {
@@ -86,6 +87,9 @@ fun MailApp(
     }
     LaunchedEffect(outboxRequest) {
         if (outboxRequest > 0 && ready()) navController.navigate(Routes.OUTBOX) { launchSingleTop = true }
+    }
+    LaunchedEffect(settingsRequest) {
+        if (settingsRequest > 0) navController.navigate(Routes.SETTINGS) { launchSingleTop = true }
     }
 
     val route = navController.currentBackStackEntryAsState().value?.destination?.route

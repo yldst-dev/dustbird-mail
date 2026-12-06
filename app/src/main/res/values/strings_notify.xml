@@ -4,9 +4,12 @@
     <string name="notify_channel_reauth">다시 로그인이 필요한 계정</string>
     <string name="notify_channel_idle">실시간 수신 유지</string>
     <string name="notify_channel_restart">실시간 수신 재개 안내</string>
+    <string name="notify_channel_update">앱 업데이트</string>
     <string name="notify_channel_send">보내지 못한 메일</string>
     <string name="notify_idle_restart_title">실시간 메일 수신을 다시 켜 주세요</string>
     <string name="notify_idle_restart_text">기기가 다시 켜진 뒤 시스템 제한으로 실시간 연결을 자동으로 시작하지 못했습니다. 알림을 눌러 앱을 열면 바로 다시 연결됩니다.</string>
+    <string name="notify_update_title">새 버전 %1$s이 있습니다</string>
+    <string name="notify_update_text">알림을 눌러 설정에서 업데이트를 확인하고 설치할 수 있습니다.</string>
     <string name="notify_send_failed_title">메일을 보내지 못했습니다</string>
     <string name="notify_send_failed_text">%1$s
 보낼 편지함에서 이유를 확인하고 다시 시도해 주세요.</string>

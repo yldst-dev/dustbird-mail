@@ -20,6 +20,8 @@ interface MailNotifier {
     fun sendFailed(outboxId: Long, subject: String, watched: Boolean) = Unit
     fun idleRestartNeeded() = Unit
     fun clearIdleRestartNeeded() = Unit
+    fun updateAvailable(version: String) = Unit
+    fun clearUpdateAvailable() = Unit
     suspend fun sweep(accountId: Long, stillUnread: suspend (List<Long>) -> Set<Long>) = Unit
 }
 

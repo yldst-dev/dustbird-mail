@@ -30,6 +30,7 @@ class MainActivity : ComponentActivity() {
     private var openAgentSession by mutableStateOf<Long?>(null)
     private var targetRequest by mutableIntStateOf(0)
     private var outboxRequest by mutableIntStateOf(0)
+    private var settingsRequest by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,7 +42,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             DustbirdTheme {
                 CompositionLocalProvider(LocalAppContainer provides container) {
-                    Surface(Modifier.fillMaxSize().preferredFrameRate(peakRefreshRate)) { MailApp(openMessageId, openAccountId, composeRequest, openAgentSession, targetRequest, outboxRequest) }
+                    Surface(Modifier.fillMaxSize().preferredFrameRate(peakRefreshRate)) { MailApp(openMessageId, openAccountId, composeRequest, openAgentSession, targetRequest, outboxRequest, settingsRequest) }
                 }
             }
         }
@@ -71,6 +72,7 @@ class MainActivity : ComponentActivity() {
         openAgentSession = intent?.getLongExtra(EXTRA_AGENT_SESSION, -1L)?.takeIf { it >= 0 }
         if (openMessageId != null || openAccountId != null || openAgentSession != null) targetRequest++
         if (intent?.getBooleanExtra(EXTRA_OPEN_OUTBOX, false) == true) outboxRequest++
+        if (intent?.getBooleanExtra(EXTRA_OPEN_SETTINGS, false) == true) settingsRequest++
     }
 
     private fun prefillOf(intent: Intent?): ComposePrefill? {
@@ -100,5 +102,6 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_ACCOUNT_ID = "app.dustbird.mail.extra.ACCOUNT_ID"
         const val EXTRA_AGENT_SESSION = "app.dustbird.mail.extra.AGENT_SESSION"
         const val EXTRA_OPEN_OUTBOX = "app.dustbird.mail.extra.OPEN_OUTBOX"
+        const val EXTRA_OPEN_SETTINGS = "app.dustbird.mail.extra.OPEN_SETTINGS"
     }
 }
