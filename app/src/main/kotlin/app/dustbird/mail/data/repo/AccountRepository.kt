@@ -112,7 +112,7 @@ class AccountRepository(
                     smtpSecurity = new.smtp.security,
                     authMethod = Providers.byId(new.providerId).authMethods.first(),
                     sortOrder = db.accounts().nextSortOrder(),
-                    syncMode = if (new.providerId == Providers.ICLOUD.id) SyncMode.IDLE else SyncMode.PERIODIC,
+                    syncMode = SyncMode.IDLE,
                     notificationsEnabled = true,
                     needsReauth = false,
                     mailboxKey = AccountRules.mailboxKey(new.imap.host, new.username),
@@ -195,6 +195,10 @@ class AccountRepository(
     }
 
     suspend fun markNeedsReauth(accountId: Long) = db.accounts().setNeedsReauth(accountId, true)
+
+    suspend fun enableRealTimeForAll() = db.accounts().setAllSyncMode(SyncMode.IDLE)
+
+    suspend fun setFolderNotify(folderId: Long, enabled: Boolean) = db.folders().setNotifyEnabled(folderId, enabled)
 
     suspend fun updateStages(accountId: Long, transform: (ConnectionStages) -> ConnectionStages) {
         val current = db.accounts().get(accountId) ?: return

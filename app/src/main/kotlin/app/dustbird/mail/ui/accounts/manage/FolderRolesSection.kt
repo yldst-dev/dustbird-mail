@@ -9,12 +9,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,8 +41,10 @@ import app.dustbird.mail.core.folder.RoleResolution
 import app.dustbird.mail.core.folder.RoleSource
 import app.dustbird.mail.core.model.FolderRole
 import app.dustbird.mail.core.model.MailAccount
+import app.dustbird.mail.core.provider.Providers
 import app.dustbird.mail.data.db.FolderEntity
 import app.dustbird.mail.ui.LocalAppContainer
+import app.dustbird.mail.ui.theme.rememberHaptics
 import kotlinx.coroutines.launch
 
 private val shownRoles = listOf(
@@ -50,8 +54,14 @@ private val shownRoles = listOf(
     FolderRole.SPAM to R.string.accounts_role_spam,
 )
 
+private val hiddenNotifyRoles = setOf(FolderRole.INBOX, FolderRole.SENT, FolderRole.DRAFTS, FolderRole.TRASH, FolderRole.ALL)
+private val hiddenNotifyCandidateRoles = setOf(FolderRole.SENT, FolderRole.DRAFTS, FolderRole.TRASH)
+
 @Composable
 fun FolderRolesSection(account: MailAccount, folders: List<FolderEntity>?) {
+    val container = LocalAppContainer.current
+    val scope = rememberCoroutineScope()
+    val haptics = rememberHaptics()
     var picking by rememberSaveable { mutableStateOf<FolderRole?>(null) }
     val infos = remember(folders) {
         folders.orEmpty().map { FolderInfo(it.path, it.delimiter?.firstOrNull(), it.attributes.split(' ').filter(String::isNotBlank).toSet()) }
@@ -60,6 +70,10 @@ fun FolderRolesSection(account: MailAccount, folders: List<FolderEntity>?) {
         FolderRoles.resolve(infos, folders.orEmpty().filter { it.roleConfirmed && it.role != null }.associate { it.role!! to it.path })
     }
     val automatic = remember(folders) { FolderRoles.resolve(infos, emptyMap()) }
+    val notifyCandidates = remember(folders, automatic) {
+        val skippedPaths = hiddenNotifyCandidateRoles.flatMap { (automatic[it] as? RoleResolution.NeedsConfirmation)?.candidates.orEmpty() }.toSet()
+        folders.orEmpty().filter { it.role !in hiddenNotifyRoles && it.path !in skippedPaths }
+    }
 
     Section(R.string.accounts_folders_heading) {
         Text(stringResource(R.string.accounts_folders_note), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -70,6 +84,34 @@ fun FolderRolesSection(account: MailAccount, folders: List<FolderEntity>?) {
             shownRoles.forEachIndexed { index, (role, name) ->
                 if (index > 0) HorizontalDivider()
                 RoleRow(name, resolved.getValue(role), automatic.getValue(role), onPick = { picking = role })
+            }
+        }
+    }
+
+    if (notifyCandidates.isNotEmpty()) {
+        val multi = Providers.byId(account.providerId).multiFolderVisibility
+        Section(R.string.accounts_notify_folders_heading) {
+            Text(
+                stringResource(if (multi) R.string.accounts_notify_folders_gmail_note else R.string.accounts_notify_folders_note),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            notifyCandidates.forEach { folder ->
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+                        value = folder.notifyEnabled,
+                        role = Role.Switch,
+                        onValueChange = { enabled ->
+                            haptics.toggle(enabled)
+                            scope.launch { container.accounts.setFolderNotify(folder.id, enabled) }
+                        },
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(folder.path, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    Switch(checked = folder.notifyEnabled, onCheckedChange = null)
+                }
             }
         }
     }

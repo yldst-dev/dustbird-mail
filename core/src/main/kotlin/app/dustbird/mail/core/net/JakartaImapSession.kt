@@ -257,23 +257,44 @@ class JakartaImapSession(private val store: IMAPStore) : ImapSession {
         return matches.size
     }
 
-    override fun idle(path: String, onChange: () -> Unit) {
+    override fun noop(path: String) {
         val folder = ensureOpen(path)
-        folder.addMessageCountListener(object : javax.mail.event.MessageCountAdapter() {
+        folder.doCommand { protocol ->
+            protocol.noop()
+            null
+        }
+    }
+
+    override fun idle(path: String, heartbeatMillis: Long, onChange: () -> Unit) {
+        val folder = ensureOpen(path)
+        val listener = object : javax.mail.event.MessageCountAdapter() {
             override fun messagesAdded(event: javax.mail.event.MessageCountEvent) = onChange()
             override fun messagesRemoved(event: javax.mail.event.MessageCountEvent) = onChange()
-        })
-        val watchdog = Executors.newSingleThreadScheduledExecutor { task -> Thread(task, "imap-idle-refresh").apply { isDaemon = true } }
-        watchdog.scheduleWithFixedDelay(
-            { runCatching { folder.doCommand { protocol -> protocol.noop(); null } } },
-            IDLE_REFRESH_MINUTES,
-            IDLE_REFRESH_MINUTES,
-            TimeUnit.MINUTES,
-        )
+        }
+        folder.addMessageCountListener(listener)
+        val watchdog = if (heartbeatMillis > 0L) {
+            Executors.newSingleThreadScheduledExecutor { task -> Thread(task, "imap-idle-refresh").apply { isDaemon = true } }.also { executor ->
+                executor.scheduleWithFixedDelay(
+                    {
+                        try {
+                            noop(path)
+                        } catch (_: Exception) {
+                            close()
+                        }
+                    },
+                    heartbeatMillis,
+                    heartbeatMillis,
+                    TimeUnit.MILLISECONDS,
+                )
+            }
+        } else {
+            null
+        }
         try {
-            while (store.isConnected) folder.idle(true)
+            while (store.isConnected && folder.isOpen) folder.idle(true)
         } finally {
-            watchdog.shutdownNow()
+            watchdog?.shutdownNow()
+            runCatching { folder.removeMessageCountListener(listener) }
         }
     }
 
@@ -320,7 +341,6 @@ class JakartaImapSession(private val store: IMAPStore) : ImapSession {
     companion object {
         private const val PREVIEW_BYTES = 16384
         private const val MAX_UIDS_PER_COMMAND = 100
-        private const val IDLE_REFRESH_MINUTES = 25L
 
         fun uidSet(uids: List<Long>): String {
             val sorted = uids.sorted()

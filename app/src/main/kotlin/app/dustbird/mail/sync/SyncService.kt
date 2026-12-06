@@ -133,6 +133,27 @@ fun FetchedMessage.toEntity(accountId: Long, folderId: Long, uidValidity: Long) 
     allowRemoteImages = false,
 )
 
+object SyncPolicy {
+    private val silentRoles = setOf(FolderRole.SENT, FolderRole.DRAFTS, FolderRole.SPAM, FolderRole.TRASH, FolderRole.ARCHIVE)
+
+    fun isSilentRole(role: FolderRole?): Boolean = role in silentRoles
+
+    fun defaultNotifyEnabled(role: FolderRole?, isSilentCandidate: Boolean, multiFolderVisibility: Boolean): Boolean =
+        role == null && !isSilentCandidate && !multiFolderVisibility
+
+    fun notifiableFolders(folders: List<FolderEntity>, multiFolderVisibility: Boolean): List<FolderEntity> {
+        val inbox = folders.filter { it.role == FolderRole.INBOX }
+        val allMail = if (multiFolderVisibility) folders.filter { it.role == FolderRole.ALL } else emptyList()
+        val optedIn = folders.filter { it.notifyEnabled && it.role != FolderRole.INBOX && (!multiFolderVisibility || it.role != FolderRole.ALL) }
+        return (inbox + allMail + optedIn).distinctBy { it.id }
+    }
+
+    fun isNotifiableMessage(message: FetchedMessage): Boolean = !message.flags.seen && !message.flags.draft
+
+    fun dedupKey(folderId: Long, uid: Long, messageId: String?): String =
+        messageId?.trim()?.takeIf { it.isNotEmpty() }?.let { "mid|$it" } ?: "$folderId|$uid"
+}
+
 class SyncService(
     private val db: MailDatabase,
     private val access: ImapAccess,
@@ -155,10 +176,19 @@ class SyncService(
         ids.map { id -> async { id to syncAccount(id) } }.awaitAll().toMap()
     }
 
-    suspend fun syncAccount(accountId: Long): SyncOutcome = locks.getOrPut(accountId) { Mutex() }.withLock {
+    suspend fun syncAccount(accountId: Long): SyncOutcome = runLocked(accountId) { run(accountId) }
+
+    suspend fun syncFast(accountId: Long): SyncOutcome = runLocked(accountId) { runFast(accountId) }
+
+    suspend fun markMissingCredentials(accountId: Long) {
+        markNeedsReauth(accountId)
+        publish(accountId, AccountSyncState.NeedsReauth)
+    }
+
+    private suspend fun runLocked(accountId: Long, work: suspend () -> Unit): SyncOutcome = locks.getOrPut(accountId) { Mutex() }.withLock {
         publish(accountId, AccountSyncState.Syncing)
         val outcome = try {
-            run(accountId)
+            work()
             SyncOutcome.Synced
         } catch (_: MissingCredentialException) {
             SyncOutcome.NeedsReauth.also { markNeedsReauth(accountId) }
@@ -214,7 +244,10 @@ class SyncService(
             db.folders().forAccount(accountId).filter { it.role == role && it.path != path }.forEach {
                 db.folders().update(it.copy(role = null, roleConfirmed = false))
             }
-            db.folders().byPath(accountId, path)?.let { db.folders().update(it.copy(role = role, roleConfirmed = true)) }
+            db.folders().byPath(accountId, path)?.let {
+                val notify = if (SyncPolicy.isSilentRole(role)) false else it.notifyEnabled
+                db.folders().update(it.copy(role = role, roleConfirmed = true, notifyEnabled = notify))
+            }
         }
     }
 
@@ -224,17 +257,57 @@ class SyncService(
         notifier.cancel(accountId)
     }
 
-    private suspend fun run(accountId: Long) {
+    private suspend fun runFast(accountId: Long) {
+        val existing = db.folders().forAccount(accountId)
+        if (existing.isEmpty()) {
+            run(accountId)
+            return
+        }
         val delivery = deliveryHeaders(accountId)
         access.use(accountId) { session, account ->
-            val listed = session.listFolders()
-            persistFolders(accountId, listed)
-            for (role in syncedRoles) {
-                val folder = db.folders().byRole(accountId, role) ?: continue
+            val multi = Providers.byId(account.providerId).multiFolderVisibility
+            val targets = SyncPolicy.notifiableFolders(existing, multi)
+            for (folder in targets) {
                 val result = withContext(Dispatchers.IO) {
                     folderSync.sync(session, folder.path, RoomFolderStore(db, folder.id, accountId), delivery)
                 }
-                if (role == FolderRole.INBOX) announce(accountId, folder, result.notifiable.filterNot { it.flags.seen })
+                announce(accountId, folder, result.notifiable.filter(SyncPolicy::isNotifiableMessage))
+            }
+            val inbox = db.folders().byRole(accountId, FolderRole.INBOX)
+            val received = inbox != null && db.messages().count(inbox.id) > 0
+            accounts.updateStages(accountId) {
+                it.copy(imapAuth = StageState.OK, receive = if (received) StageState.OK else it.receive)
+            }
+            if (account.needsReauth) db.accounts().setNeedsReauth(accountId, false)
+        }
+        notifier.reauthResolved(accountId)
+        sweepNotifications(accountId)
+    }
+
+    private suspend fun run(accountId: Long) {
+        val delivery = deliveryHeaders(accountId)
+        access.use(accountId) { session, account ->
+            val multi = Providers.byId(account.providerId).multiFolderVisibility
+            val listed = session.listFolders()
+            persistFolders(accountId, listed, multi)
+            val allFolders = db.folders().forAccount(accountId)
+            val notifiable = SyncPolicy.notifiableFolders(allFolders, multi)
+            val syncedIds = HashSet<Long>(notifiable.size)
+            for (folder in notifiable) {
+                val result = withContext(Dispatchers.IO) {
+                    folderSync.sync(session, folder.path, RoomFolderStore(db, folder.id, accountId), delivery)
+                }
+                syncedIds += folder.id
+                announce(accountId, folder, result.notifiable.filter(SyncPolicy::isNotifiableMessage))
+            }
+            for (role in syncedRoles) {
+                val folder = db.folders().byRole(accountId, role) ?: continue
+                if (folder.id !in syncedIds) {
+                    withContext(Dispatchers.IO) {
+                        folderSync.sync(session, folder.path, RoomFolderStore(db, folder.id, accountId), delivery)
+                    }
+                    syncedIds += folder.id
+                }
                 if (role == FolderRole.SENT) reconcileSent(accountId)
             }
             val inbox = db.folders().byRole(accountId, FolderRole.INBOX)
@@ -259,23 +332,35 @@ class SyncService(
         if (ids.isNotEmpty()) onNewMail(accountId, ids)
     }
 
-    private suspend fun persistFolders(accountId: Long, listed: List<FolderInfo>) {
+    private suspend fun persistFolders(accountId: Long, listed: List<FolderInfo>, multiFolderVisibility: Boolean) {
         val existing = db.folders().forAccount(accountId).associateBy { it.path }
         val selectable = listed.filter { it.selectable }
         val confirmed = existing.values.filter { it.roleConfirmed && it.role != null }.associate { it.role!! to it.path }
         val resolved = FolderRoles.resolve(selectable, confirmed)
         val roleByPath = resolved.entries.mapNotNull { (role, resolution) -> (resolution as? RoleResolution.Assigned)?.let { it.path to role } }.toMap()
+        val silentCandidates = resolved.entries
+            .filter { (role, _) -> SyncPolicy.isSilentRole(role) }
+            .flatMap { (_, resolution) -> (resolution as? RoleResolution.NeedsConfirmation)?.candidates.orEmpty() }
+            .toSet()
         selectable.forEach { info ->
             val previous = existing[info.path]
             val role = roleByPath[info.path]
+            val notifyEnabled = if (previous == null) {
+                SyncPolicy.defaultNotifyEnabled(role, info.path in silentCandidates, multiFolderVisibility)
+            } else if (SyncPolicy.isSilentRole(role) && previous.role != role) {
+                false
+            } else {
+                previous.notifyEnabled
+            }
             val entity = (previous ?: FolderEntity(
                 accountId = accountId, path = info.path, delimiter = null, attributes = "", role = null, roleConfirmed = false,
-                uidValidity = 0, highestUid = 0, baselineComplete = false, syncedAt = 0,
+                uidValidity = 0, highestUid = 0, baselineComplete = false, syncedAt = 0, notifyEnabled = notifyEnabled,
             )).copy(
                 delimiter = info.delimiter?.toString(),
                 attributes = info.attributes.joinToString(" "),
                 role = role,
                 roleConfirmed = previous?.roleConfirmed == true && role != null,
+                notifyEnabled = notifyEnabled,
             )
             if (previous == null) db.folders().insert(entity) else db.folders().update(entity)
         }
@@ -305,7 +390,7 @@ class SyncService(
             val rows = db.messages().byUids(folder.id, messages.map { it.uid }).associateBy { it.uid }
             for (message in messages) {
                 val row = rows[message.uid] ?: continue
-                val key = "${folder.id}|${message.uid}|${message.headers.messageId.orEmpty()}"
+                val key = SyncPolicy.dedupKey(folder.id, message.uid, message.headers.messageId)
                 if (db.notified().insert(NotifiedEntity(accountId = accountId, dedupKey = key, notifiedAt = System.currentTimeMillis())) < 0) continue
                 val match = RecipientMatcher.match(
                     ReceivedAddressing(message.headers.to, message.headers.cc, message.headers.deliveryHeaderValues),
@@ -318,7 +403,7 @@ class SyncService(
                     else -> null
                 }
                 val sender = message.headers.from.firstOrNull()?.let { it.name ?: it.address }.orEmpty()
-                mails += NewMail(row.id, sender, message.headers.subject, message.preview, label)
+                mails += NewMail(row.id, sender, message.headers.subject, message.preview, label, row.sortDate)
             }
         }
         if (mails.isNotEmpty()) notifier.notifyNew(account, mails)

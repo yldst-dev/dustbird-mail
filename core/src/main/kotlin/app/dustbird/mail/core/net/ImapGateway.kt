@@ -47,7 +47,13 @@ interface ImapSession : AutoCloseable {
     fun append(path: String, raw: ByteArray, seen: Boolean, draft: Boolean = false): Long?
     fun findByMessageId(path: String, messageId: String): List<Long>
     fun removeByMessageId(path: String, messageId: String): Int
-    fun idle(path: String, onChange: () -> Unit)
+    fun noop(path: String) = Unit
+    fun idle(path: String, onChange: () -> Unit) = idle(path, DEFAULT_IDLE_HEARTBEAT_MS, onChange)
+    fun idle(path: String, heartbeatMillis: Long, onChange: () -> Unit) = Unit
+
+    companion object {
+        const val DEFAULT_IDLE_HEARTBEAT_MS = 600_000L
+    }
 }
 
 fun interface ImapConnector {

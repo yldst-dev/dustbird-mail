@@ -52,7 +52,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import app.dustbird.mail.AppContainer
 import app.dustbird.mail.R
+import app.dustbird.mail.notify.AndroidNotifier
+import app.dustbird.mail.ui.BackgroundDataAccess
 import app.dustbird.mail.ui.BatteryExemption
+import app.dustbird.mail.ui.DeliveryHealth
+import app.dustbird.mail.ui.ExactAlarmAccess
 import app.dustbird.mail.ui.NotificationAccess
 import app.dustbird.mail.core.model.SyncMode
 import app.dustbird.mail.ui.appViewModel
@@ -82,6 +86,10 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch { container.settings.setHideLockScreenContent(value) }
     }
 
+    fun enableRealTimeForAll() {
+        viewModelScope.launch { container.accounts.enableRealTimeForAll() }
+    }
+
     fun resetEverything(done: () -> Unit) {
         viewModelScope.launch {
             container.maintenance.resetEverything()
@@ -99,17 +107,18 @@ fun SettingsRoute(onBack: () -> Unit, onOpenLicenses: () -> Unit) {
     val hideLockScreen by viewModel.hideLockScreen.collectAsStateWithLifecycle()
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
     val sendDelay by viewModel.sendDelay.collectAsStateWithLifecycle()
-    var notificationsOn by remember { mutableStateOf(NotificationAccess.enabled(context)) }
-    var batteryExempt by remember { mutableStateOf(BatteryExemption.granted(context)) }
+    var health by remember { mutableStateOf(DeliveryHealth.inspect(context, emptyList())) }
     var confirmReset by remember { mutableStateOf(false) }
+    val notifyingIds = accounts.filter { it.notificationsEnabled }.map { it.id }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        notificationsOn = NotificationAccess.enabled(context)
+        health = DeliveryHealth.inspect(context, notifyingIds)
     }
-    LifecycleResumeEffect(Unit) {
-        notificationsOn = NotificationAccess.enabled(context)
-        batteryExempt = BatteryExemption.granted(context)
+    LifecycleResumeEffect(notifyingIds) {
+        health = DeliveryHealth.inspect(context, notifyingIds)
         onPauseOrDispose { }
     }
+    val notificationsOn = health.notificationsEnabled
+    val batteryExempt = health.batteryExempt
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
         topBar = {
@@ -208,20 +217,67 @@ fun SettingsRoute(onBack: () -> Unit, onOpenLicenses: () -> Unit) {
                             style = MaterialTheme.typography.bodyLargeEmphasized,
                         )
                     }
+                    if (accounts.any { it.syncMode != SyncMode.IDLE }) {
+                        OutlinedButton(onClick = { haptics.tick(); viewModel.enableRealTimeForAll() }) {
+                            Text(stringResource(R.string.settings_sync_all_realtime))
+                        }
+                    }
                 }
             }
             FlatCard {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(stringResource(R.string.settings_battery_title), style = MaterialTheme.typography.titleSmallEmphasized)
                     Text(stringResource(R.string.settings_battery_text), style = MaterialTheme.typography.bodyMedium)
                     Text(
                         stringResource(if (batteryExempt) R.string.settings_battery_exempt else R.string.settings_battery_optimized),
                         style = MaterialTheme.typography.bodyMedium,
+                        color = if (batteryExempt) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                    )
+                    if (!batteryExempt) {
+                        Button(onClick = { BatteryExemption.request(context) }) {
+                            Text(stringResource(R.string.settings_battery_request))
+                        }
+                    } else {
+                        OutlinedButton(onClick = { BatteryExemption.openSettings(context) }) {
+                            Text(stringResource(R.string.settings_battery_open))
+                        }
+                    }
+                    Text(
+                        stringResource(if (health.exactAlarmAllowed) R.string.settings_exact_alarm_ok else R.string.settings_exact_alarm_needed),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (health.exactAlarmAllowed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                    )
+                    if (!health.exactAlarmAllowed) {
+                        OutlinedButton(onClick = { ExactAlarmAccess.openSettings(context) }) {
+                            Text(stringResource(R.string.settings_exact_alarm_open))
+                        }
+                    }
+                    Text(
+                        stringResource(if (health.backgroundDataUnrestricted) R.string.settings_bg_data_ok else R.string.settings_bg_data_restricted),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (health.backgroundDataUnrestricted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                    )
+                    if (!health.backgroundDataUnrestricted) {
+                        OutlinedButton(onClick = { BackgroundDataAccess.openSettings(context) }) {
+                            Text(stringResource(R.string.settings_bg_data_open))
+                        }
+                    }
+                    if (health.mutedChannelIds.isNotEmpty()) {
+                        Text(
+                            stringResource(R.string.settings_channel_muted, health.mutedChannelIds.size),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                        OutlinedButton(onClick = { AndroidNotifier.openChannelSettings(context, AndroidNotifier.accountChannelId(health.mutedChannelIds.first())) }) {
+                            Text(stringResource(R.string.settings_channel_open))
+                        }
+                    }
+                    Text(stringResource(R.string.settings_galaxy_guide_title), style = MaterialTheme.typography.titleSmallEmphasized)
+                    Text(
+                        stringResource(R.string.settings_galaxy_guide_body),
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    OutlinedButton(onClick = { BatteryExemption.openSettings(context) }) {
-                        Text(stringResource(R.string.settings_battery_open))
-                    }
                 }
             }
 

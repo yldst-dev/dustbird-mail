@@ -21,9 +21,13 @@ import androidx.work.workDataOf
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val container = (applicationContext as MailApplication).container
-        val ids = container.db.accounts().getAll().filter { it.syncMode != SyncMode.MANUAL && !it.needsReauth }.map { it.id }
+        val accounts = container.db.accounts().getAll()
+        val ids = accounts.filter { it.syncMode != SyncMode.MANUAL && !it.needsReauth }.map { it.id }
         container.send.processAll()
         container.sync.syncAccounts(ids)
+        if (accounts.any { it.syncMode == SyncMode.IDLE && !it.needsReauth }) {
+            container.resumeIdle()
+        }
         return Result.success()
     }
 }
@@ -75,6 +79,14 @@ class WorkScheduler(context: Context) {
         work.enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.KEEP, request)
     }
 
+    fun enqueueImmediateSync() {
+        val request = OneTimeWorkRequestBuilder<SyncWorker>()
+            .setConstraints(connected)
+            .setBackoffCriteria(BackoffPolicy.LINEAR, 30, TimeUnit.SECONDS)
+            .build()
+        work.enqueueUniqueWork(IMMEDIATE_SYNC, ExistingWorkPolicy.REPLACE, request)
+    }
+
     fun applyAgent(enabled: Boolean) {
         if (!enabled) {
             work.cancelUniqueWork(AGENT)
@@ -113,6 +125,7 @@ class WorkScheduler(context: Context) {
 
     companion object {
         private const val PERIODIC = "periodic-sync"
+        private const val IMMEDIATE_SYNC = "immediate-sync"
         private const val QUEUE = "send-queue"
         private const val AGENT = "agent-daily"
 

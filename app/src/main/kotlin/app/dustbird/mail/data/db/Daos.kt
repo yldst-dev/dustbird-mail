@@ -41,6 +41,9 @@ interface AccountDao {
 
     @Query("UPDATE account SET needsReauth = :value WHERE id = :id")
     suspend fun setNeedsReauth(id: Long, value: Boolean)
+
+    @Query("UPDATE account SET syncMode = :mode")
+    suspend fun setAllSyncMode(mode: app.dustbird.mail.core.model.SyncMode)
 }
 
 @Dao
@@ -103,6 +106,9 @@ interface FolderDao {
 
     @Query("DELETE FROM folder WHERE id = :id")
     suspend fun delete(id: Long)
+
+    @Query("UPDATE folder SET notifyEnabled = :enabled WHERE id = :id")
+    suspend fun setNotifyEnabled(id: Long, enabled: Boolean)
 }
 
 data class UnreadCount(val accountId: Long, val count: Int)

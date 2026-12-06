@@ -75,6 +75,7 @@ data class FolderEntity(
     val highestUid: Long,
     val baselineComplete: Boolean,
     val syncedAt: Long,
+    @ColumnInfo(defaultValue = "0") val notifyEnabled: Boolean = false,
 )
 
 @Entity(

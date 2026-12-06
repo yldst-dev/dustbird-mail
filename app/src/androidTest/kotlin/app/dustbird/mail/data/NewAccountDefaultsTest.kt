@@ -49,9 +49,11 @@ class NewAccountDefaultsTest {
     }
 
     @Test
-    fun anICloudAccountStartsInRealTimeAndOtherServicesStayPeriodic() {
+    fun allAccountsStartInRealTimeMode() {
         assertEquals(SyncMode.IDLE, add("icloud", "primary@icloud.example"))
-        assertEquals(SyncMode.PERIODIC, add("gmail", "someone@gmail.example"))
-        assertEquals(SyncMode.PERIODIC, add("custom", "someone@custom.example"))
+        assertEquals(SyncMode.IDLE, add("gmail", "someone@gmail.example"))
+        assertEquals(SyncMode.IDLE, add("naver", "someone@naver.example"))
+        assertEquals(SyncMode.IDLE, add("outlook", "someone@outlook.example"))
+        assertEquals(SyncMode.IDLE, add("custom", "someone@custom.example"))
     }
 }

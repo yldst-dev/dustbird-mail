@@ -69,7 +69,11 @@ class NotifierTest {
         assertTrue(first.extras.getCharSequence("android.subText").toString().contains("biz"))
         assertEquals("업무", active.first { it.id == 12 }.notification.extras.getCharSequence("android.subText").toString())
         assertTrue(active.any { it.notification.flags and android.app.Notification.FLAG_GROUP_SUMMARY != 0 })
-        assertNotNull(manager.getNotificationChannel("mail_account_${account.id}"))
+        val summary = active.first { it.notification.flags and android.app.Notification.FLAG_GROUP_SUMMARY != 0 }.notification
+        assertEquals(android.app.Notification.GROUP_ALERT_CHILDREN, summary.groupAlertBehavior)
+        assertEquals(android.app.Notification.GROUP_ALERT_CHILDREN, first.groupAlertBehavior)
+        val channel = assertNotNull(manager.getNotificationChannel(AndroidNotifier.accountChannelId(account.id)))
+        assertEquals(NotificationManager.IMPORTANCE_HIGH, channel.importance)
     }
 
     @Test
@@ -127,9 +131,19 @@ class NotifierTest {
     @Test
     fun staleAccountChannelsArePruned() {
         notifier.notifyNew(account, listOf(NewMail(51, "a", "b", "", null)))
-        await { manager.getNotificationChannel("mail_account_${account.id}") != null }
-        assertNotNull(manager.getNotificationChannel("mail_account_${account.id}"))
+        await { manager.getNotificationChannel(AndroidNotifier.accountChannelId(account.id)) != null }
+        assertNotNull(manager.getNotificationChannel(AndroidNotifier.accountChannelId(account.id)))
         notifier.prune(emptySet())
-        assertEquals(null, manager.getNotificationChannel("mail_account_${account.id}"))
+        assertEquals(null, manager.getNotificationChannel(AndroidNotifier.accountChannelId(account.id)))
+    }
+
+    @Test
+    fun idleRestartNotificationCanBePostedAndCleared() {
+        notifier.idleRestartNeeded()
+        await { manager.activeNotifications.any { it.tag == AndroidNotifier.RESTART_TAG } }
+        assertTrue(manager.activeNotifications.any { it.tag == AndroidNotifier.RESTART_TAG && it.id == AndroidNotifier.RESTART_ID })
+        notifier.clearIdleRestartNeeded()
+        await { manager.activeNotifications.none { it.tag == AndroidNotifier.RESTART_TAG } }
+        assertTrue(manager.activeNotifications.none { it.tag == AndroidNotifier.RESTART_TAG })
     }
 }

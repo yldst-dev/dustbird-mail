@@ -216,6 +216,21 @@ class GreenMailGatewayTest {
         assertFalse(worker.isAlive, "idle loop did not stop after close")
     }
 
+    @Test
+    fun externalNoopRefreshesIdleWithoutBreakingNotificationDelivery() {
+        val signal = java.util.concurrent.CountDownLatch(1)
+        val connection = JakartaImapConnector.connect(imap, alice)
+        val worker = Thread { runCatching { connection.idle("INBOX", heartbeatMillis = 0L) { signal.countDown() } } }.apply { isDaemon = true; start() }
+        Thread.sleep(500)
+        connection.noop("INBOX")
+        Thread.sleep(300)
+        deliver("<idle-noop-1@example.test>")
+        assertTrue(signal.await(10, java.util.concurrent.TimeUnit.SECONDS), "no IDLE notification arrived after external NOOP")
+        connection.close()
+        worker.join(5000)
+        assertFalse(worker.isAlive, "idle loop did not stop after close")
+    }
+
     private fun deliverMime(subject: String, build: (javax.mail.internet.MimeMessage) -> Unit) {
         val session = javax.mail.Session.getInstance(java.util.Properties().apply { put("mail.smtp.ssl.enable", "true"); put("mail.smtp.auth", "true") })
         val message = javax.mail.internet.MimeMessage(session).apply {

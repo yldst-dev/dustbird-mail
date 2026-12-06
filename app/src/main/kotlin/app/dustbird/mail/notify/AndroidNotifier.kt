@@ -5,8 +5,10 @@ import android.app.NotificationChannel
 import android.app.NotificationChannelGroup
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import app.dustbird.mail.MainActivity
@@ -30,7 +32,7 @@ class AndroidNotifier(
         ensureAccountChannel(account)
         val hide = runBlocking { settings.hideLockScreenContent.first() }
         val accountName = account.label.ifBlank { account.displayName }
-        val publicVersion = NotificationCompat.Builder(context, channelId(account.id))
+        val publicVersion = NotificationCompat.Builder(context, accountChannelId(account.id))
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(context.getString(R.string.notify_public_title))
             .setContentText(context.getString(R.string.notify_public_text, accountName))
@@ -38,7 +40,7 @@ class AndroidNotifier(
         mails.forEach { mail ->
             val title = mail.sender.ifBlank { context.getString(R.string.notify_unknown_sender) }
             val subject = mail.subject.ifBlank { context.getString(R.string.notify_no_subject) }
-            val notification = NotificationCompat.Builder(context, channelId(account.id))
+            val notification = NotificationCompat.Builder(context, accountChannelId(account.id))
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(title)
                 .setContentText(subject)
@@ -50,6 +52,10 @@ class AndroidNotifier(
                 .addAction(0, context.getString(R.string.notify_action_delete), action(MailActionReceiver.ACTION_DELETE, account.id, mail.messageRowId, 2))
                 .setAutoCancel(true)
                 .setGroup(groupKey(account.id))
+                .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setWhen(mail.receivedAt.takeIf { it > 0L } ?: System.currentTimeMillis())
+                .setShowWhen(true)
                 .setCategory(NotificationCompat.CATEGORY_EMAIL)
                 .setVisibility(if (hide) NotificationCompat.VISIBILITY_PRIVATE else NotificationCompat.VISIBILITY_PUBLIC)
                 .setPublicVersion(publicVersion)
@@ -59,12 +65,14 @@ class AndroidNotifier(
         val shown = system.activeNotifications
             .filter { it.tag == tag(account.id) && it.id != summaryId(account.id) && it.id != reauthId(account.id) }
             .map { it.id } + mails.map { it.messageRowId.toInt() }
-        val summary = NotificationCompat.Builder(context, channelId(account.id))
+        val summary = NotificationCompat.Builder(context, accountChannelId(account.id))
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(context.getString(R.string.notify_summary_title, accountName))
             .setContentText(context.getString(R.string.notify_summary_text, shown.toSet().size))
             .setGroup(groupKey(account.id))
             .setGroupSummary(true)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+            .setSilent(true)
             .setAutoCancel(true)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(publicVersion)
@@ -150,14 +158,40 @@ class AndroidNotifier(
         post(AGENT_TAG, sessionId.toInt(), notification)
     }
 
+    override fun idleRestartNeeded() {
+        if (!compat.areNotificationsEnabled()) return
+        system.createNotificationChannel(NotificationChannel(RESTART_CHANNEL, context.getString(R.string.notify_channel_restart), NotificationManager.IMPORTANCE_HIGH))
+        val intent = Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val pending = PendingIntent.getActivity(context, RESTART_ID, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val text = context.getString(R.string.notify_idle_restart_text)
+        val notification = NotificationCompat.Builder(context, RESTART_CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(context.getString(R.string.notify_idle_restart_title))
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(pending)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .build()
+        post(RESTART_TAG, RESTART_ID, notification)
+    }
+
+    override fun clearIdleRestartNeeded() = system.cancel(RESTART_TAG, RESTART_ID)
+
     override fun cancel(accountId: Long) {
         system.activeNotifications.filter { it.tag == tag(accountId) }.forEach { system.cancel(it.tag, it.id) }
     }
 
     override fun prune(existingAccountIds: Set<Long>) {
-        system.notificationChannels
-            .filter { it.id.startsWith(ACCOUNT_CHANNEL_PREFIX) && it.id.removePrefix(ACCOUNT_CHANNEL_PREFIX).toLongOrNull() !in existingAccountIds }
-            .forEach { system.deleteNotificationChannel(it.id) }
+        system.notificationChannels.forEach { channel ->
+            val id = channel.id
+            val staleLegacy = id.startsWith(LEGACY_ACCOUNT_CHANNEL_PREFIX) && !id.startsWith(ACCOUNT_CHANNEL_PREFIX)
+            val staleCurrent = id.startsWith(ACCOUNT_CHANNEL_PREFIX) && id.removePrefix(ACCOUNT_CHANNEL_PREFIX).toLongOrNull() !in existingAccountIds
+            if (staleLegacy || staleCurrent) system.deleteNotificationChannel(id)
+        }
     }
 
     private fun post(tag: String, id: Int, notification: android.app.Notification) {
@@ -169,13 +203,17 @@ class AndroidNotifier(
 
     private fun ensureAccountChannel(account: MailAccount) {
         system.createNotificationChannelGroup(NotificationChannelGroup(ACCOUNT_GROUP, context.getString(R.string.notify_group_accounts)))
-        val channel = NotificationChannel(channelId(account.id), account.displayName.ifBlank { account.label }, NotificationManager.IMPORTANCE_DEFAULT)
-        channel.group = ACCOUNT_GROUP
+        val legacyId = "$LEGACY_ACCOUNT_CHANNEL_PREFIX${account.id}"
+        if (system.getNotificationChannel(legacyId) != null) system.deleteNotificationChannel(legacyId)
+        val channel = NotificationChannel(accountChannelId(account.id), account.displayName.ifBlank { account.label }, NotificationManager.IMPORTANCE_HIGH).apply {
+            group = ACCOUNT_GROUP
+            enableVibration(true)
+        }
         system.createNotificationChannel(channel)
     }
 
     private fun ensureReauthChannel() {
-        system.createNotificationChannel(NotificationChannel(REAUTH_CHANNEL, context.getString(R.string.notify_channel_reauth), NotificationManager.IMPORTANCE_DEFAULT))
+        system.createNotificationChannel(NotificationChannel(REAUTH_CHANNEL, context.getString(R.string.notify_channel_reauth), NotificationManager.IMPORTANCE_HIGH))
     }
 
     private fun openMessage(messageRowId: Long): PendingIntent {
@@ -193,11 +231,30 @@ class AndroidNotifier(
         return PendingIntent.getBroadcast(context, messageRowId.toInt() * 3 + slot, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
-    private fun channelId(accountId: Long) = "$ACCOUNT_CHANNEL_PREFIX$accountId"
-
     private fun groupKey(accountId: Long) = "account_$accountId"
 
     companion object {
+        fun accountChannelId(accountId: Long) = "$ACCOUNT_CHANNEL_PREFIX$accountId"
+
+        fun mutedAccountChannels(context: Context, accountIds: Collection<Long>): List<Long> {
+            val system = context.getSystemService(NotificationManager::class.java)
+            return accountIds.filter { id ->
+                val channel = system.getNotificationChannel(accountChannelId(id)) ?: return@filter false
+                channel.importance < NotificationManager.IMPORTANCE_DEFAULT
+            }
+        }
+
+        fun openChannelSettings(context: Context, channelId: String) {
+            val intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                .putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
+            try {
+                context.startActivity(intent)
+            } catch (_: ActivityNotFoundException) {
+                context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+            }
+        }
+
         private fun tag(accountId: Long) = "account_$accountId"
 
         private fun summaryId(accountId: Long) = -(accountId.toInt() + 1)
@@ -211,8 +268,12 @@ class AndroidNotifier(
             val others = system.activeNotifications.count { it.tag == tag(accountId) && it.id != own && it.id != summaryId(accountId) && it.id != reauthId(accountId) }
             if (others == 0) system.cancel(tag(accountId), summaryId(accountId))
         }
-        const val ACCOUNT_CHANNEL_PREFIX = "mail_account_"
+        const val LEGACY_ACCOUNT_CHANNEL_PREFIX = "mail_account_"
+        const val ACCOUNT_CHANNEL_PREFIX = "mail_account_v2_"
         const val REAUTH_CHANNEL = "reauth"
+        const val RESTART_CHANNEL = "idle_restart"
+        const val RESTART_TAG = "idle_restart"
+        const val RESTART_ID = 7002
         const val ACCOUNT_GROUP = "accounts"
         const val AGENT_CHANNEL = "agent"
         const val AGENT_TAG = "agent"

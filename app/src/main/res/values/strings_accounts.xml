@@ -54,8 +54,8 @@
     <string name="accounts_sync_idle">실시간</string>
     <string name="accounts_sync_manual_desc">사용자가 직접 새로 고칠 때만 메일을 가져옵니다. 새로 고치지 않으면 새 메일 알림도 오지 않습니다.</string>
     <string name="accounts_sync_periodic_desc">안드로이드의 예약 작업으로 주기적으로 확인합니다. 가장 빨라도 약 15분마다이며, 절전 상태에서는 안드로이드가 더 늦출 수 있습니다.</string>
-    <string name="accounts_sync_idle_desc">서버와 연결을 계속 열어 두고 새 메일을 바로 받습니다. 알림 창에 수신 중 표시가 계속 보이고, 계정이 늘수록 배터리를 더 씁니다. 연결이 끊긴 동안에는 약 15분마다 확인합니다.</string>
-    <string name="accounts_sync_naver_note">네이버 메일 서버는 로그인하기 전에 IDLE 지원을 알려 주지 않았습니다. 그래서 이 계정에서는 주기적 확인이 현실적인 선택입니다.</string>
+    <string name="accounts_sync_idle_desc">서버와 연결을 계속 열어 두고 새 메일을 바로 받습니다. 절전 중에도 10분마다 연결을 점검하고 네트워크 전환 시 즉시 복구합니다. 알림 창에 수신 중 표시가 보이며, 연결이 끊긴 동안에는 15분 주기 작업이 자동으로 복구를 시도합니다.</string>
+    <string name="accounts_sync_naver_note">네이버 메일은 로그인 뒤 서버 응답을 확인해 IDLE 지원 시 실시간 연결을 유지하고, 미지원 시 5분 간격으로 자동 확인합니다.</string>
     <string name="accounts_notifications">이 계정의 새 메일 알림</string>
     <string name="accounts_basics_save">기본 정보 저장</string>
     <string name="accounts_basics_saved">저장했습니다.</string>
@@ -168,6 +168,9 @@
     <string name="accounts_role_pick_desc">%1$s 폴더 고르기</string>
     <string name="accounts_role_pick_title">‘%1$s’으로 쓸 폴더</string>
     <string name="accounts_role_pick_candidate">%1$s (후보)</string>
+    <string name="accounts_notify_folders_heading">추가 알림 폴더</string>
+    <string name="accounts_notify_folders_note">받은 편지함은 항상 알림을 보냅니다. 서버 필터로 자동 분류되는 폴더나 스팸함도 여기서 알림 여부를 켜고 끌 수 있습니다.</string>
+    <string name="accounts_notify_folders_gmail_note">Gmail은 받은 편지함과 전체 보관함을 통해 필터로 분류된 새 메일까지 자동으로 알립니다. 스팸함이나 특정 라벨을 추가로 켜고 끌 수 있습니다.</string>
 
     <string name="accounts_data_heading">데이터</string>
     <string name="accounts_data_note">계정을 삭제하면 이 기기에 저장된 이 계정의 로그인 정보, 캐시, 보낼 편지함, 알림 기록만 지워집니다. 메일 서버에 있는 편지는 지워지지 않고, 다른 계정에도 영향이 없습니다.</string>

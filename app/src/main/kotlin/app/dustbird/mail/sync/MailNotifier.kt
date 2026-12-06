@@ -8,6 +8,7 @@ data class NewMail(
     val subject: String,
     val preview: String,
     val identityLabel: String?,
+    val receivedAt: Long = 0L,
 )
 
 interface MailNotifier {
@@ -17,6 +18,8 @@ interface MailNotifier {
     fun prune(existingAccountIds: Set<Long>)
     fun reauthResolved(accountId: Long) = Unit
     fun sendFailed(outboxId: Long, subject: String, watched: Boolean) = Unit
+    fun idleRestartNeeded() = Unit
+    fun clearIdleRestartNeeded() = Unit
     suspend fun sweep(accountId: Long, stillUnread: suspend (List<Long>) -> Set<Long>) = Unit
 }
 

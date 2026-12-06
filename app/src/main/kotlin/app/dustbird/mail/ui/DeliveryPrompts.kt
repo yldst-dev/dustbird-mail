@@ -3,10 +3,12 @@ package app.dustbird.mail.ui
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlarmManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
@@ -61,6 +63,53 @@ object BatteryExemption {
 
     fun openSettings(context: Context) {
         context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+    }
+}
+
+object ExactAlarmAccess {
+    fun granted(context: Context): Boolean =
+        context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+
+    fun openSettings(context: Context) {
+        try {
+            context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, "package:${context.packageName}".toUri()))
+        } catch (_: ActivityNotFoundException) {
+            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri()))
+        }
+    }
+}
+
+object BackgroundDataAccess {
+    fun unrestricted(context: Context): Boolean =
+        context.getSystemService(ConnectivityManager::class.java).restrictBackgroundStatus != ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
+
+    fun openSettings(context: Context) {
+        try {
+            context.startActivity(Intent(Settings.ACTION_IGNORE_BACKGROUND_DATA_RESTRICTIONS_SETTINGS, "package:${context.packageName}".toUri()))
+        } catch (_: ActivityNotFoundException) {
+            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri()))
+        }
+    }
+}
+
+data class DeliveryHealth(
+    val notificationsEnabled: Boolean,
+    val mutedChannelIds: List<Long>,
+    val batteryExempt: Boolean,
+    val exactAlarmAllowed: Boolean,
+    val backgroundDataUnrestricted: Boolean,
+) {
+    val allGood: Boolean
+        get() = notificationsEnabled && mutedChannelIds.isEmpty() && batteryExempt && exactAlarmAllowed && backgroundDataUnrestricted
+
+    companion object {
+        fun inspect(context: Context, notifyingAccountIds: Collection<Long>): DeliveryHealth = DeliveryHealth(
+            notificationsEnabled = NotificationAccess.enabled(context),
+            mutedChannelIds = app.dustbird.mail.notify.AndroidNotifier.mutedAccountChannels(context, notifyingAccountIds),
+            batteryExempt = BatteryExemption.granted(context),
+            exactAlarmAllowed = ExactAlarmAccess.granted(context),
+            backgroundDataUnrestricted = BackgroundDataAccess.unrestricted(context),
+        )
     }
 }
 
